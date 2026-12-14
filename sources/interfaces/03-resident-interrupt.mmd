@@ -1,0 +1,33 @@
+%% title: 打断路径 · 驻留打断 (保留 KV) vs 换 Epoch 窗口交接
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/runner.py#L1135-L1147, vllm_omni/engine/duplex/session/runner.py#L3089-L3215, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L770-L774, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L987-L1011, vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py#L937-L966, vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py#L368-L380, vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py#L1009-L1078
+sequenceDiagram
+    participant C as 客户端
+    participant R as SessionRunner
+    participant S0 as Stage 0 (Thinker)
+    participant Down as Talker / Code2Wav
+
+    rect rgb(236, 246, 245)
+        Note over C,Down: 路径 A：MiniCPM 自动响应驻留打断 (保留同请求、epoch 与 KV)
+        C->>R: response.cancel / barge_in / output_audio_buffer.clear
+        R-->>C: response.done (status=cancelled, 旧 response_id)
+        R->>S0: 按输入顺序插入 force_listen 控制 unit (不消耗未提交 PCM)
+        S0->>S0: 补齐 ‹|turn_eos|› + ‹|listen|› 闭合旧 unit，开空 unit 强制 listen
+        S0-->>R: 控制段以 listen 结束
+        R->>R: 推进 model_turn_id，新 response_id 绑定新轮
+        R->>Down: 新轮首条件携带新 (epoch, turn_id) + replace_streaming_prompt=true
+        Down->>Down: 递增 cache_epoch · 丢弃旧 codec 与左上下文 · 重置 Talker KV
+    end
+
+    rect rgb(249, 245, 233)
+        Note over C,Down: 路径 B：input.cancel / 控制提交失败 / 非驻留模型 (换 Epoch 恢复)
+        C->>R: input.cancel (或驻留控制失败回退 interruption_control_failed)
+        R->>R: 递增 session.epoch · 取消待提交 append · 失效旧输出缓冲
+        R->>S0: signal_cancel_fence 中止旧 epoch 阶段请求
+        R-->>C: input_audio_buffer.cleared
+        C->>R: 下一轮新输入到达
+        R->>S0: submit_initial (新 epoch 请求)
+        opt MiniCPM 本地受管副本或 10s/32 窗口交接池命中
+            S0->>S0: prepare_admission 重填已接受上下文 · 说话中断自动补 ‹|turn_eos|›
+        end
+    end

@@ -1,0 +1,20 @@
+%% title: 会话生命周期与轮次状态机
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/config.py#L88-L100, vllm_omni/engine/duplex/session/engine_session.py#L338-L355, vllm_omni/engine/duplex/session/engine_session.py#L2275-L2340, vllm_omni/engine/duplex/session/lease.py#L36-L115, vllm_omni/engine/duplex/session/manager.py#L730-L1321
+flowchart TB
+    start("建连 / 首次 session.update"):::neutral --> open_s("OPEN · 活跃会话<br/>预注册 Stage 0 ID + 租约护盾"):::control
+    open_s -->|"WS 断开且支持恢复"| detach("DETACHED · 断线宽限期<br/>disconnect_grace_s=30s · EventJournal 持续缓冲"):::decision
+    detach -->|"session.resume<br/>校验 token + seq"| open_s
+    detach -->|"缓冲超 8 MiB"| resync("session.resync_required"):::decision
+    detach -->|"宽限超时 / 租约到期"| closing("CLOSING · 异步清理阶段请求与窗口"):::execution
+    open_s -->|"idle_ttl 300s / session.close / 副本摘除"| closing
+    closing --> closed("CLOSED · 释放槽位与副本组<br/>ActionRecord 留存 300s"):::neutral
+
+    subgraph Turns["OPEN 态内部轮次流转 · DuplexTurnState"]
+        direction LR
+        t_idle("IDLE"):::neutral --> t_us("USER_SPEAKING"):::knowledge --> t_uc("USER_COMMITTED"):::knowledge --> t_ag("ASSISTANT_GENERATING"):::execution --> t_ap("ASSISTANT_PLAYING"):::execution --> t_idle
+        t_ag & t_ap -->|"说话重叠 / cancel"| t_bi("BARGE_IN<br/>驻留控制 或 推进 epoch"):::decision --> t_idle
+    end
+
+    open_s -.-> Turns
+    style Turns fill:#f3f7fb,stroke:#a3bdd0

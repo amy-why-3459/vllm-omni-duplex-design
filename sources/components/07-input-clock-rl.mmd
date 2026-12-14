@@ -1,0 +1,20 @@
+%% title: InputClock & ActionCapture · 确定性输入时钟与 RL 轨迹采样
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/input_clock.py#L101-L260, vllm_omni/engine/duplex/session/input_clock.py#L752-L1006, vllm_omni/model_executor/duplex_action_capture.py#L105-L210, vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py#L1588-L1776, vllm_omni/model_executor/models/minicpmo_4_5/duplex/sampling.py#L134-L154, vllm_omni/engine/duplex/session/action_ledger.py#L110-L534, vllm_omni/entrypoints/duplex_omni.py#L422-L451
+flowchart LR
+    subgraph Clock["InputClock · clock='input' 按序确认"]
+        direction TB
+        c_in("append / commit / response.create<br/>分配单调 input_index"):::neutral --> c_track("InputClockUnit 追踪<br/>无进展超时 15s · 单 unit 上限 60s"):::control
+        c_track --> c_done{"完成条件<br/>三阶段：Talker 段末 + Code2Wav last_chunk<br/>Thinker-only：Stage 0 段末"}:::decision
+        c_done --> c_ack("按序发射 input_audio_buffer.processed<br/>乱序缓存上限 256 事件/epoch"):::execution
+    end
+
+    subgraph RL["DuplexActionCapture · RFC #10536"]
+        direction TB
+        r_rng("每 (session, epoch, scope) 独立确定性 RNG"):::knowledge --> r_samp("MiniCPM 两阶段 fp32 截断前对数概率<br/>边界 P(chunk_eos) + 屏蔽后 Stage2 log_softmax"):::execution
+        r_samp --> r_side("独立旁路 publish_action_capture<br/>经 OmniEngineCoreOutput 送入 SessionActionLedger"):::control
+        r_side --> r_seal("Epoch 切换 / 结束前封存并溢出至 Manager 300s 缓存<br/>仅进程内关闭后 collect_action_records 取回"):::analysis
+    end
+
+    style Clock fill:#f1f7f6,stroke:#aac8c5
+    style RL fill:#f6f3fa,stroke:#b9abd4

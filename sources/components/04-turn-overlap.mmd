@@ -1,0 +1,15 @@
+%% title: TurnDetection & Overlap · 端点检测、重叠仲裁与前置裁决
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/vad.py#L166-L500, vllm_omni/engine/duplex/vad_batcher.py#L98-L140, vllm_omni/engine/duplex/smart_turn.py#L31-L95, vllm_omni/engine/duplex/turn_detection.py#L164-L495, vllm_omni/engine/duplex/session/overlap_policy.py#L27-L265, vllm_omni/engine/duplex/response_judge.py#L50-L380
+flowchart LR
+    pcm("16 kHz 流式音频"):::neutral --> batch("TurnDetectionBatcher<br/>跨会话微批 Silero VAD"):::execution
+    batch --> mode{"turn_detection.type"}:::decision
+    mode -->|"server_vad"| svad("ServerTurnDetector<br/>固定 silence_duration_ms 切轮"):::knowledge
+    mode -->|"semantic_vad"| sem("SemanticTurnDetector<br/>停顿后调 SmartTurn v3.2 ONNX 8s 窗"):::analysis
+
+    svad & sem --> speech("speech_started / speech_stopped"):::neutral
+    speech --> ov{"OverlapPolicy.decide<br/>回复生成或播放中？"}:::decision
+    ov -->|"barge_in_on_speech"| bi("触发 Barge-In 打断<br/>短应答词可选豁免"):::control
+    ov -->|"listen_only"| defer("继续缓冲或延后提交"):::neutral
+
+    speech -->|"Aura 判别管线"| judge("ResponseJudge<br/>Qwen3 YES/NO 或 LAYA 分类器<br/>噪声与旁白提前终止释放并发轮"):::decision

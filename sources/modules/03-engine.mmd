@@ -1,0 +1,16 @@
+%% title: Engine · 引擎、进程隔离与副本编排
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex_omni_engine.py#L67-L432, vllm_omni/engine/duplex_orchestrator.py#L79-L339, vllm_omni/engine/duplex_orchestrator.py#L818-L1073, vllm_omni/engine/duplex/process_engine.py#L135-L460, vllm_omni/engine/duplex/replica_placement.py#L42-L326
+flowchart TB
+    api("DuplexOmni API"):::neutral --> mode{"部署进程形态"}:::decision
+    mode -->|"默认同进程"| eng("DuplexOmniEngine<br/>控制 RPC 60s · 命令队列 30s"):::control
+    mode -->|"隔离前端 GIL"| proc("ProcessDuplexEngineClient<br/>spawn 子进程 · socketpair + MsgPack"):::analysis
+    proc --> eng
+
+    eng --> orch("DuplexOrchestrator<br/>继承 Orchestrator + DuplexStagePort"):::control
+    orch --> place("DuplexReplicaPlacement<br/>完整副本组 · group_id % frontend_count"):::decision
+    orch -->|"首包 / 续写"| pool("StagePool<br/>submit_initial · submit_update"):::execution
+    orch -->|"async_chunk 首包"| prewarm("_prewarm_async_chunk_stages<br/>预热参考音频 / 下游驻留"):::knowledge
+    pool -->|"段输出 / 动作采样"| intercept("_intercept_stage_output<br/>挂接 DuplexFence · 清 finished 标志"):::execution
+    intercept --> mgr("DuplexSessionManager / Runner"):::control
+    place -.->|"副本宕机 / 摘除"| retire("_retire_replica<br/>关闭该副本组全部会话"):::decision

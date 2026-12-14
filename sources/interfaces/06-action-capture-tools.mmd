@@ -1,0 +1,31 @@
+%% title: 工具调用闭环与 RL Action Capture (RFC #10536)
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/tool_calls.py#L81-L260, vllm_omni/model_executor/models/qwen3_omni/duplex/plugin.py#L259-L380, vllm_omni/model_executor/models/qwen3_omni/duplex/plugin.py#L629-L860, vllm_omni/model_executor/models/sage_interaction/duplex/plugin.py#L228-L340, vllm_omni/model_executor/duplex_action_capture.py#L134-L215, vllm_omni/engine/duplex/session/action_ledger.py#L226-L534, vllm_omni/entrypoints/duplex_omni.py#L422-L451
+sequenceDiagram
+    participant C as 客户端 / RL Runner
+    participant R as Runner & Ledgers
+    participant S0 as Stage 0 (Thinker / Sampler)
+    participant M as SessionManager
+
+    rect rgb(241, 247, 237)
+        Note over C,S0: 闭环 A：工具调用 (Qwen3 declared / Nemotron fast-path / Sage 3-way delegate)
+        S0-->>R: 流式解析 tool_call / ‹|delegate|› 并抑制同期语音输出
+        R->>R: ToolCallLedger 登记 call_id 与历史锚点 (上限 4096)
+        R-->>C: response.function_call_arguments.delta / done
+        C->>R: conversation.item.create (function_call_output)
+        alt Qwen3 / Aura (client_response_create)
+            C->>R: response.create -> 锚点拼接工具轮次并生成续答
+        else Nemotron / Venus / Sage (automatic)
+            R->>S0: 自动注入结果并立即推进下一响应
+        end
+    end
+
+    rect rgb(246, 243, 250)
+        Note over C,M: 闭环 B：MiniCPM-o 4.5 Action Capture (仅进程内 · 关闭后取回)
+        C->>R: open_session (action_capture=true, seed)
+        S0->>S0: 两阶段采样记录 fp32 截断前 log_softmax 与 action_kinds
+        S0-->>R: 独立旁路 action_capture_payload -> SessionActionLedger.ingest
+        C->>M: close_session -> 封存作用域并溢出至终态缓存 (TTL 300s)
+        C->>M: DuplexOmni.collect_action_records(session_id)
+        M-->>C: DuplexActionRecordSet (含完整策略对数概率轨迹)
+    end

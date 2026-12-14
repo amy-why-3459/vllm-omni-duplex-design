@@ -1,0 +1,13 @@
+%% title: Session Ledgers · 历史、回放校准与工具账本
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/playback_ledger.py#L22-L138, vllm_omni/engine/duplex/session/history_calibration.py#L30-L160, vllm_omni/engine/duplex/session/context_ledger.py#L13-L120, vllm_omni/engine/duplex/session/tool_calls.py#L81-L260, vllm_omni/model_executor/models/qwen3_omni/duplex/history_policy.py#L647-L784, vllm_omni/model_executor/models/qwen3_omni/duplex/history_asr.py#L22-L92, vllm_omni/model_executor/models/qwen3_omni/duplex/history_rate.py#L13-L47
+flowchart TB
+    ack("playback.ack / item.truncate"):::neutral --> play("PlaybackLedger<br/>ack_only vs commit_all_on_done<br/>核验音频溯源 · 推进已播游标"):::control
+    play -->|"中途打断且开启校准"| cal("HistoryCalibration<br/>保留最多 4 条/8 MiB · 160ms 安全边际"):::analysis
+    cal --> asr("ASR 前缀对齐<br/>外部转写 + 公共前缀截断"):::execution
+    cal --> rate("Token-Rate 对齐<br/>offset_mapping 按时长截断"):::execution
+    asr & rate --> hist("ConversationHistory<br/>权威对话条目与音频片段边界"):::knowledge
+
+    hist --> ctx("DuplexContextLedger<br/>full_history / recent / bounded_recent / incremental<br/>源修订失效自动撤销派生摘要"):::knowledge
+    hist <--> tools("ToolCallLedger<br/>上限 4096 · 墓碑防重入 · 锚点拼接与结算"):::control
+    play --> perf("SessionPerfLedger<br/>单机 MONOTONIC 每轮阶段耗时 · 留 256 轮"):::neutral

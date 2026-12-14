@@ -1,0 +1,30 @@
+%% title: 输入时钟按序确认 · clock='input' 与跨进程 IPC
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/input_clock.py#L101-L260, vllm_omni/engine/duplex/session/input_clock.py#L752-L1006, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L921-L934, vllm_omni/engine/duplex/process_engine.py#L294-L445, tests/engine/duplex/test_minicpmo_input_clock.py, tests/engine/duplex/test_process_engine.py#L313-L332
+sequenceDiagram
+    participant C as 客户端 / 评测器
+    participant P as ProcessEngine IPC (可选)
+    participant IC as InputClock
+    participant S0 as Stage 0
+    participant Down as Talker + Code2Wav
+
+    rect rgb(241, 247, 237)
+        C->>P: session.update (clock="input", unit_timeout=15s, unit_max=60s)
+        C->>P: append #0 (部分 PCM，不足 1s)
+        P->>IC: 登记 input_index=0 (units=[])
+        IC-->>C: input_audio_buffer.processed (input_index=0, units=[])
+    end
+
+    rect rgb(236, 246, 245)
+        C->>P: append #1 (凑满 1s 完整 unit，不补静音)
+        P->>IC: 登记 input_index=1 (等待 unit 完成)
+        IC->>S0: 提交该 unit (strict pacing)
+        alt Thinker-only 或普通 listen
+            S0-->>IC: Stage 0 段末完成
+        else 三阶段说话 unit
+            S0->>Down: 转发隐状态 -> Talker 段末 + Code2Wav tts_is_last_chunk
+            Down-->>IC: StageProgress (乱序暂存上限 256/epoch)
+        end
+        IC-->>P: 按 input_index 严格递增发出确认
+        P-->>C: input_audio_buffer.processed (input_index=1, units, unit_end_ms)
+    end

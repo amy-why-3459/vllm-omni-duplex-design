@@ -1,0 +1,33 @@
+%% title: Stages · MRv2 多阶段执行、组批与共享内存
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/deploy/minicpmo_4_5.yaml#L190-L260, vllm_omni/deploy/minicpmo_4_5_duplex_h200.yaml#L1-L42, vllm_omni/deploy/qwen3_omni_duplex.yaml#L1-L33, vllm_omni/core/sched/omni_ar_scheduler.py#L777-L799, vllm_omni/distributed/omni_connectors/connectors/shm_connector.py#L30-L280, vllm_omni/engine/cuda_mps.py#L46-L113, vllm_omni/worker/talker_cuda_graph.py#L543-L561, vllm_omni/model_executor/models/minicpmo_4_5/code2wav/graphs.py#L1876-L1927
+flowchart LR
+    subgraph S0["Stage 0 · Thinker / 主模型"]
+        direction TB
+        s0_sched("OmniARScheduler<br/>原生双工跳过 ngram 投机"):::control
+        s0_enc("流式编码器<br/>增量 Fbank · 零静音捷径 · BF16 视觉"):::knowledge
+        s0_kv("MRv2 + WindowKV<br/>TRITON_ATTN · FULL CUDA Graph"):::execution
+        s0_sched --> s0_enc --> s0_kv
+    end
+
+    subgraph S1["Stage 1 · Talker / Codec"]
+        direction TB
+        s1_in("llm2tts / thinker2talker<br/>隐状态切片 + 确认 codec 账本"):::knowledge
+        s1_kstep("K-step 多帧解码<br/>MiniCPM CUDA K25 / NPU K16<br/>单帧 CUDA Graph 重放"):::execution
+        s1_in --> s1_kstep
+    end
+
+    subgraph S2["Stage 2 · Code2Wav / 声码器"]
+        direction TB
+        s2_chunk("25 帧块 + 左上下文<br/>MiniCPM 3 帧 / Qwen3 ramp+25 帧"):::knowledge
+        s2_graph("多副本 vocoder<br/>reference 路由 · CFM/HiFT CUDA Graph"):::execution
+        s2_chunk --> s2_graph
+    end
+
+    S0 -->|"latent + meta"| S1
+    S1 -->|"SharedMemoryConnector<br/>POSIX SHM + FIFO 唤醒"| S2
+    mps("CUDA MPS 共卡隔离<br/>MiniCPM 开启 · Qwen3 双卡关闭"):::analysis -.-> S0 & S1 & S2
+
+    style S0 fill:#f1f7f6,stroke:#aac8c5
+    style S1 fill:#f3f7fb,stroke:#a3bdd0
+    style S2 fill:#f6f3fa,stroke:#b9abd4

@@ -1,0 +1,16 @@
+%% title: Entrypoints · 接入面与客户端
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/entrypoints/openai/api_server.py#L749-L960, vllm_omni/entrypoints/openai/api_server.py#L2127-L2238, vllm_omni/entrypoints/duplex_omni.py#L88-L520, vllm_omni/entrypoints/duplex/serving.py#L141-L429, vllm_omni/entrypoints/duplex/warmup.py#L184-L457, vllm_omni/entrypoints/openai/live/serving.py#L24-L129, vllm_omni/clients/duplex.py#L657-L1240, vllm_omni/clients/inline_duplex.py#L44-L145, vllm_omni/clients/live.py#L57-L140
+flowchart TB
+    ws_client("WebSocket 客户端<br/>DuplexClient / Realtime SDK"):::neutral --> ws_route("/v1/realtime · /v1/duplex<br/>_reject_multi_api_duplex 门禁"):::control
+    live_client("Live 客户端<br/>LiveClient"):::neutral --> live_route("/v1/live/sessions<br/>仅 AsyncOmni 分支 · api_server_count=1"):::decision
+    py_client("进程内调用<br/>InlineDuplexClient / Python"):::neutral --> duplex_omni("DuplexOmni<br/>open / resume / collect_action_records"):::control
+
+    ws_route --> handler("OmniDuplexSessionHandler<br/>Warmup 屏障 · 帧读写 · AttachmentRegistry"):::control
+    handler --> duplex_omni
+    handler -.->|"可选开启<br/>非 session_only 且支持"| chat_ep("/v1/chat/completions"):::neutral
+    live_route --> live_handler("LiveSessionHandler<br/>单会话单可续写请求 · MiniCPM / PersonaPlex"):::execution
+
+    duplex_omni --> inproc("内嵌引擎<br/>DuplexOmniEngine"):::execution
+    duplex_omni --> subproc("独立子进程<br/>ProcessDuplexEngineClient<br/>--duplex-engine-backend-as-process"):::analysis
+    warmup("Startup Warmup<br/>单前端自连 WS / 多前端按组直连"):::knowledge -.->|"放行前阻塞连接"| handler

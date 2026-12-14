@@ -1,0 +1,13 @@
+%% title: Window KV & RoPE · MiniCPM-o 4.5 滑动窗口与跨 Epoch 交接
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_plan.py#L45-L78, vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_plan.py#L203-L308, vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py#L63-L69, vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py#L484-L505, vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py#L1009-L1078, vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py#L1330-L1357
+flowchart TB
+    grow("新 unit 追加后预计超水位<br/>basic 阈值 8000 → 目标 6000 / context 24 unit"):::neutral --> check{"basic 模式且满足原地条件？<br/>单 KV 管理器 · 标准 RoPE · 页对齐整 unit"}:::decision
+
+    check -->|"是 · 零拷贝原地重锚"| compact("1. sink 向上页对齐 cdiv(prefix, block_size)<br/>2. 释放 [sink_end, moved_from) 物理块<br/>3. 压缩块表 + 对保留 Key 做 -delta RoPE 逆旋转"):::execution
+    check -->|"否 · context 或回退"| rebuild("全量重建 Prefill (replace_streaming_prompt=True)<br/>Prefix → 可选 500tok previous → Suffix → 保留 unit → 新输入"):::knowledge
+
+    abort("换 Epoch / 显式 input.cancel"):::neutral --> owner{"本地受管副本？<br/>engine_manager != None"}:::decision
+    owner -->|"是 · 持久所有权"| local_carry("持有快照至接手或会话关闭<br/>新请求 prepare_admission 预淘汰并恢复"):::control
+    owner -->|"否 · 独立/远端副本"| offer("短暂交接池<br/>TTL 10s · 上限 32 窗口 · 超限丢弃"):::analysis
+    local_carry & offer --> close_mark("若旧请求说话途中中止：<br/>尾部补 ‹|turn_eos|› + 音频首包 force_listen"):::decision

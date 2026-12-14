@@ -1,0 +1,40 @@
+%% title: 会话建连、首包预热与断线恢复
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/entrypoints/duplex/serving.py#L141-L429, vllm_omni/entrypoints/duplex/serving.py#L870-L885, vllm_omni/entrypoints/duplex/session_attachment.py#L80-L240, vllm_omni/engine/duplex/session/manager.py#L730-L871, vllm_omni/engine/duplex/session/manager.py#L1162-L1210, vllm_omni/engine/duplex_orchestrator.py#L907-L945
+sequenceDiagram
+    participant C as 客户端
+    participant H as WS Handler / Journal
+    participant M as SessionManager
+    participant O as DuplexOrchestrator
+    participant S0 as Stage 0 (Thinker)
+    participant S2 as Stage 2 (Code2Wav)
+
+    rect rgb(241, 247, 237)
+        C->>H: WS /v1/realtime + 首次 session.update
+        H->>M: DuplexOmni.open_session (等待 warmup 屏障)
+        M->>M: 能力校验 · 槽位与副本组准入
+        M->>O: 预注册 Stage 0 请求 ID (含 epoch=0)
+        M-->>H: session.created (session_id, resume_token, capabilities)
+        H-->>C: session.created (server_event_seq=1)
+    end
+
+    rect rgb(236, 246, 245)
+        C->>H: 首个完整输入 unit
+        H->>O: AppendAttempt 按序提交
+        O->>S0: submit_initial (创建驻留请求)
+        opt 三阶段 async_chunk=true 且启用预热
+            O->>S2: _prewarm_async_chunk_stages (预热参考音频)
+        end
+        S0-->>O: 段输出 (_intercept_stage_output)
+        O-->>H: 记入 EventJournal (上限 8 MiB)
+        H-->>C: Realtime 事件流
+    end
+
+    rect rgb(249, 245, 233)
+        Note over C,M: 断线进入 detach 宽限期 (disconnect_grace_s=30s)
+        C--xH: WebSocket 异常断开
+        H->>M: Touch(activity=detach, lease_generation)
+        C->>H: 重连 + session.resume (session_id, resume_token, last_seq)
+        H->>M: resume_session (递增 lease_generation · 轮换 token)
+        H-->>C: 补发缺失事件 + session.resumed (input_index)
+    end

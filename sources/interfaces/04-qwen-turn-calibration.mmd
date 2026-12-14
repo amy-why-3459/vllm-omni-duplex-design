@@ -1,0 +1,33 @@
+%% title: Qwen3-Omni 托管轮次、VAD/SmartTurn 打断与回放校准
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/turn_detection.py#L360-L495, vllm_omni/engine/duplex/smart_turn.py#L31-L95, vllm_omni/engine/duplex/session/runner.py#L1811-L1887, vllm_omni/engine/duplex/session/history_calibration.py#L30-L160, vllm_omni/model_executor/models/qwen3_omni/duplex/plugin.py#L472-L509, vllm_omni/model_executor/models/qwen3_omni/duplex/plugin.py#L1397-L1538, vllm_omni/model_executor/models/qwen3_omni/duplex/history_asr.py#L22-L92, vllm_omni/model_executor/models/qwen3_omni/duplex/history_rate.py#L13-L47
+sequenceDiagram
+    participant C as 客户端
+    participant R as Runner & TurnDetector
+    participant Q as Qwen3 Plugin & History
+    participant S as Stage 0→1→2 (MRv2)
+    participant Cal as HistoryCalibration
+
+    rect rgb(241, 247, 237)
+        C->>R: input_audio_buffer.append (16 kHz PCM 持续流入)
+        R->>R: Silero VAD + 可选 SmartTurn v3.2 8s 语义端点检测
+        R-->>C: input_audio_buffer.speech_started / speech_stopped
+        R->>Q: 事务性 commit 音频，按 history_policy 重渲染完整上下文
+        Q->>S: submit_initial (每轮新建短生命周期请求)
+        S-->>C: response.output_audio.delta (24kHz) + transcript.delta
+    end
+
+    rect rgb(249, 245, 233)
+        Note over C,Cal: 用户中途说话触发 Overlap Barge-In
+        C->>R: 新语音到达 (barge_in_on_speech)
+        R->>S: 中止 Stage 0/1/2 在途请求 + 递增 session.epoch
+        R-->>C: audio.cancelled
+        C->>R: playback.ack (played_ms) / conversation.item.truncate
+        R->>Cal: 提交 HeardTextSnapshot (played_ms - 160ms 安全边际)
+        alt 配置 history_asr_url
+            Cal->>Cal: 外部 /audio/transcriptions + 严格公共前缀截断
+        else 配置 history_ms_per_token
+            Cal->>Cal: offset_mapping 按语速截断原文前缀
+        end
+        Cal-->>Q: 写回实际已听文本至权威 ConversationHistory
+    end

@@ -1,0 +1,16 @@
+%% title: DuplexSessionManager · 准入、背压与租约回收
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/manager.py#L140-L465, vllm_omni/engine/duplex/session/manager.py#L700-L871, vllm_omni/engine/duplex/session/manager.py#L1045-L1321, vllm_omni/engine/duplex/session/lease.py#L24-L115
+flowchart TB
+    req("open / resume / command"):::neutral --> admit{"重名 · 能力 · 槽位检查<br/>关闭中槽位最多等 15s"}:::decision
+    admit -->|"配额满"| reject("resource_exhausted"):::decision
+    admit -->|"通过"| pin("预留副本组 + 预注册 Stage 0 请求 ID"):::control
+    pin --> spawn("创建 DuplexEngineSession 与 Runner"):::execution
+
+    cmd("客户端命令"):::neutral --> bp{"待处理输入字节 / 轮次背压<br/>含 UTF-8 文本与 PCM 预占"}:::decision
+    bp -->|"超限"| rej_bp("input_backpressure"):::decision
+    bp -->|"放行"| mail("投入 Runner Mailbox"):::control
+
+    reaper("reaper_loop · 每 5s 巡检"):::analysis --> exp{"idle_ttl 300s / grace 30s<br/>活跃操作护盾检查"}:::decision
+    exp -->|"过期"| close("异步阶段清理 + release_session_window"):::execution
+    close --> stash("终态 ActionRecord 缓存<br/>关闭后保留 300s"):::knowledge

@@ -1,0 +1,58 @@
+%% title: vLLM-Omni 全双工系统全景
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: docs/design/fullduplex.md, vllm_omni/entrypoints/openai/api_server.py#L749-L960, vllm_omni/entrypoints/duplex_omni.py#L339-L520, vllm_omni/engine/duplex_omni_engine.py#L67-L147, vllm_omni/engine/duplex_orchestrator.py#L92-L339, vllm_omni/engine/duplex/session/manager.py#L140-L871, vllm_omni/engine/duplex/plugin.py#L538-L1066
+%% link: node entrypoints -> modules-01-entrypoints
+%% link: node protocol -> modules-02-protocol
+%% link: node Engine -> modules-03-engine
+%% link: node Session -> modules-04-session
+%% link: node plugins -> modules-05-plugins
+%% link: node Stages -> modules-06-stages
+%% link: node manager -> components-01-manager
+%% link: node runner -> components-02-runner
+%% link: node model_channel -> components-03-model-channel
+%% link: node turn_overlap -> components-04-turn-overlap
+%% link: node ledgers -> components-05-ledgers
+%% link: node window_kv -> components-06-window-kv
+%% link: node clock_rl -> components-07-input-clock-rl
+%% link: edge e_lifecycle -> interfaces-01-session-lifecycle
+%% link: edge e_minicpm -> interfaces-02-minicpm-unit-flow
+%% link: edge e_interrupt -> interfaces-03-resident-interrupt
+%% link: edge e_qwen -> interfaces-04-qwen-turn-calibration
+%% link: edge e_clock -> interfaces-05-input-clock-ack
+%% link: edge e_tools_rl -> interfaces-06-action-capture-tools
+flowchart TB
+    caller("客户端 / SDK<br/>DuplexClient · InlineDuplexClient · LiveClient"):::neutral --> entrypoints("Entrypoints · 接入面<br/>/v1/realtime · /v1/duplex · /v1/live/sessions · DuplexOmni"):::control
+    entrypoints e_lifecycle@-->|"建连 · 恢复 · 事件回放"| protocol("Protocol · 三层协议与日志<br/>Realtime GA / 扩展 / Duplex · EventJournal"):::knowledge
+    protocol --> Engine
+
+    subgraph Engine["Engine · 双工引擎与编排"]
+        direction LR
+        omni_eng("DuplexOmniEngine<br/>控制 RPC / ProcessDuplexEngineClient IPC"):::control --> orchestrator("DuplexOrchestrator<br/>submit_initial · submit_update · 预热 · 输出拦截"):::control
+        orchestrator --> placement("DuplexReplicaPlacement<br/>副本组亲和 · least_sessions 准入"):::decision
+    end
+
+    Engine --> Session
+
+    subgraph Session["Session · 单主会话核心"]
+        direction LR
+        manager("DuplexSessionManager<br/>准入 · 背压 · 租约回收 · 终态缓存"):::control --> runner("DuplexSessionRunner<br/>单会话 Mailbox · AppendAttempt FIFO 链"):::control
+        runner e_interrupt@-->|"驻留控制 / 换 Epoch"| model_channel("ModelChannel & DataPlane<br/>阶段提交 · 听说分流 · 静音续推"):::execution
+        runner e_qwen@<-->|"VAD · SmartTurn · 重叠仲裁"| turn_overlap("TurnDetection & Overlap<br/>Silero · SmartTurn v3.2 · OverlapPolicy · Judge"):::decision
+        runner e_tools_rl@<-->|"历史 · 回放 · 工具 · 校准"| ledgers("Session Ledgers<br/>Context · Playback · Calibration · ToolCalls"):::knowledge
+        model_channel e_clock@<-->|"输入时钟 · 动作采样"| clock_rl("InputClock & ActionCapture<br/>input_index 确认 · RFC #10536 策略对数概率"):::analysis
+    end
+
+    Session e_minicpm@<-->|"DuplexModelPlugin SPI"| plugins("Model Plugins · 10 族模型适配器<br/>MiniCPM-o 4.5 · Qwen3-Omni · PersonaPlex · Nemotron · Aura · JoyAI · Haru · Magenta · Venus · Sage"):::knowledge
+    orchestrator --> Stages
+    plugins --> Stages
+
+    subgraph Stages["Stages · 多阶段推理与执行面"]
+        direction LR
+        stage0("Stage 0 · Thinker / 主模型<br/>MRv2 驻留请求 · 两阶段采样 / Turn Prefill"):::execution --> stage1("Stage 1 · Talker / TTS<br/>K25 多帧解码 · EAR-TTS · Qwen3-TTS"):::execution
+        stage1 -->|"SharedMemoryConnector"| stage2("Stage 2 · Code2Wav / 声码器<br/>流式合成 24kHz · CFM/HiFT CUDA Graph"):::execution
+        stage0 --- window_kv("Window KV & RoPE<br/>原地块压缩 · 逆旋转 · 跨 Epoch 交接"):::analysis
+    end
+
+    style Engine fill:#f1f7f6,stroke:#aac8c5
+    style Session fill:#f3f7fb,stroke:#a3bdd0
+    style Stages fill:#f6f3fa,stroke:#b9abd4

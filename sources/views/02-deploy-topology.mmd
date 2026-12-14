@@ -1,0 +1,24 @@
+%% title: 部署拓扑与进程/设备布局
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/deploy/minicpmo_4_5.yaml#L1-L260, vllm_omni/deploy/minicpmo_4_5_duplex_h200.yaml#L1-L42, vllm_omni/deploy/minicpmo_4_5_duplex_thinker_only.yaml#L1-L60, vllm_omni/deploy/qwen3_omni_duplex.yaml#L1-L33, vllm_omni/deploy/minicpmo_4_5_live.yaml#L1-L60, vllm_omni/engine/duplex/process_engine.py#L408-L460, vllm_omni/entrypoints/openai/api_server.py#L2212-L2238
+flowchart TB
+    subgraph SingleGPU["单卡全双工 · MiniCPM-o 4.5 (CUDA MPS)"]
+        direction LR
+        m_s0("Stage 0 Thinker<br/>8GiB KV · TRITON · FULL Graph"):::execution --> m_s1("Stage 1 Talker<br/>4GiB KV · K25 单帧图"):::execution --> m_s2("Stage 2 Code2Wav<br/>2 副本 / H200 4 副本 · reference 路由"):::execution
+    end
+
+    subgraph DualGPU["双卡托管双工 · Qwen3-Omni (cuda_mps=false)"]
+        direction LR
+        q_g0("GPU 0 · Stage 0 Thinker<br/>MoE Triton · 0.92 显存 · 无 prefix cache"):::execution --> q_g1("GPU 1 · Stage 1 Talker + Stage 2 Code2Wav<br/>codec_chunk_ramp 1→25 · talker_first_audio"):::execution
+    end
+
+    subgraph ThinModes["轻量化 / 独立变体"]
+        direction LR
+        t_only("Thinker-Only<br/>仅 Stage 0 · 跳过 llm2tts D2H"):::knowledge
+        t_live("Live Stack /v1/live/sessions<br/>AsyncOmni · MiniCPM 20GiB / PersonaPlex"):::analysis
+        t_proc("Process Engine 子进程隔离<br/>socketpair + MsgPack · 解放前端 GIL"):::control
+    end
+
+    style SingleGPU fill:#f1f7f6,stroke:#aac8c5
+    style DualGPU fill:#f3f7fb,stroke:#a3bdd0
+    style ThinModes fill:#f6f3fa,stroke:#b9abd4

@@ -1,0 +1,16 @@
+%% title: DuplexSessionRunner & AppendAttempt · 串行邮箱与有序提交
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/runner.py#L270-L435, vllm_omni/engine/duplex/session/runner.py#L1011-L1195, vllm_omni/engine/duplex/session/runner.py#L3089-L3126, vllm_omni/engine/duplex/session/append_task.py#L44-L298, vllm_omni/engine/duplex/pcm_reservation.py#L12-L53
+flowchart TB
+    in_cmd("客户端命令 / StageOutput / StageProgress / Timer"):::neutral --> mbox("无界 asyncio.Queue Mailbox<br/>单协程严格串行消费"):::control
+    mbox --> audio_path("音频 / 视觉 / 文本追加"):::knowledge
+    mbox --> ctrl_path("SessionControl · 打断 · 取消 · 更新"):::decision
+
+    audio_path --> vad("格式归一化 + 可选 VAD / SmartTurn"):::execution
+    vad --> resv("PcmAppendBuffer 事务性预留<br/>commit_ordered / rollback_ordered"):::knowledge
+    resv --> task("AppendAttempt 链<br/>异步编码准备 + 严格按前驱 FIFO 提交"):::execution
+    task -->|"提交成功"| commit_ok("提交预留 · 释放字节计费"):::execution
+    task -->|"失败或被取消"| rollback("按归属回滚 PCM · 释放占用"):::decision
+
+    ctrl_path -->|"自动响应且支持驻留"| res_int("驻留打断<br/>插入有序 force_listen 控制 unit"):::control
+    ctrl_path -->|"否则 / 控制失败回退"| epoch_inc("推进 epoch · 中止阶段请求 · 清空输出"):::decision

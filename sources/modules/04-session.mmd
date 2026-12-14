@@ -1,0 +1,15 @@
+%% title: Session · 单主会话架构与核心账本
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/manager.py#L140-L871, vllm_omni/engine/duplex/session/engine_session.py#L90-L240, vllm_omni/engine/duplex/session/runner.py#L270-L435, vllm_omni/engine/duplex/session/model_channel.py#L219-L390, vllm_omni/engine/duplex/session/append_task.py#L44-L195, vllm_omni/engine/duplex/session/lease.py#L24-L115
+flowchart TB
+    mgr("DuplexSessionManager<br/>准入 · 输入背压 · Lease Reaper"):::control --> sess("DuplexEngineSession<br/>纯状态容器 · Fence · History · Playback"):::knowledge
+    mgr --> runner("DuplexSessionRunner<br/>单会话无界 Mailbox · 串行事件循环"):::control
+
+    runner --> ctrl("SessionControl<br/>update / truncate / delete / tool_output"):::control
+    runner --> append("AppendAttempt 链<br/>严格按线序前驱提交与回滚"):::execution
+    runner --> chan("ModelChannel<br/>DataPlane 适配 · 静音续推 · 取消围栏"):::execution
+    runner --> emit("SessionEmitter<br/>事件编码 · DuplexOutputBuffer 背压"):::execution
+    runner --> mem("SessionMemoryRuntime<br/>后台辅助摘要 · 前台输入抢占"):::analysis
+
+    sess --- lease("DuplexLeaseState<br/>idle 300s · grace 30s · 活跃操作护盾"):::decision
+    sess --- ledgers("账本族<br/>Context · Playback · Calibration · ToolCalls · Perf · Action"):::knowledge

@@ -1,0 +1,15 @@
+%% title: Protocol · 三层协议栈与断线回放
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/protocol/realtime/commands.py#L46-L112, vllm_omni/protocol/realtime/events.py#L138-L397, vllm_omni/protocol/duplex/commands.py#L51-L162, vllm_omni/protocol/duplex/events.py#L74-L410, vllm_omni/protocol/duplex/errors.py#L27-L109, vllm_omni/entrypoints/duplex/realtime_input.py#L1-L120, vllm_omni/entrypoints/duplex/session_attachment.py#L80-L240, vllm_omni/engine/duplex/realtime_commands.py#L250-L310, vllm_omni/engine/duplex/realtime_events.py#L1-L120
+flowchart TB
+    wire("JSON Wire Frame"):::neutral --> env("RealtimeEnvelope<br/>传输层拦截 session.resume / event_ack"):::control
+    env --> tier1("Tier 1 · OpenAI Realtime GA<br/>10 命令 · 标准 response/item 事件"):::knowledge
+    env --> tier2("Tier 2 · 兼容扩展字段<br/>AppendAudio + video_frames / Commit + final"):::knowledge
+    env --> tier3("Tier 3 · vLLM-Omni 专属扩展<br/>9 命令 · listen/speak/processed/stats"):::control
+
+    tier1 & tier2 & tier3 --> cmd_trans("realtime_commands<br/>翻译为内部 Typed Command"):::execution
+    cmd_trans --> engine_out("内部领域事件 + DuplexFence"):::execution
+    engine_out --> evt_trans("realtime_events<br/>投影为客户端 Realtime 事件 + 77 错误码映射"):::execution
+    evt_trans --> journal("DuplexEventJournal<br/>server_event_seq 递增 · 8 MiB 回放缓冲"):::analysis
+    journal -->|"正常推送 / session.resume 补发"| wire
+    journal -.->|"缓冲溢出"| resync("session.resync_required<br/>不可恢复缺口通知"):::decision

@@ -1,0 +1,11 @@
+%% title: MiniCPM-o 4.5 端到端数据面 · 13 槽位增量预填 → 两阶段采样 → K25 合成
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L239-L386, vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py#L654-L679, vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py#L1481-L1501, vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py#L1588-L1776, vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py#L2189-L2242, vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py#L445-L482, vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py#L1364-L1576, vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py#L1688-L1732
+flowchart LR
+    unit("1s 音频 16000 采样<br/>首窗前补零至 1035ms<br/>+ 可选视觉帧 / 文本"):::neutral --> budget("引擎精确占位预算<br/>后续纯音频 = 13 位置<br/>1 末tok + 1 ‹/unit› + 1 ‹unit› + 10 音频槽"):::knowledge
+    budget --> enc("Stage 0 Worker 填充<br/>增量 Fbank / 零静音捷径 / BF16 视觉<br/>同步 scheduler 接受边界"):::execution
+    enc --> samp("两阶段采样 · 预算 20 tok<br/>1) 原始 logits 抽 ‹|chunk_eos|›<br/>2) 屏蔽 + 512窗重复惩罚 + listen 缩放<br/>3) allow_speech_interruption 放行或改 ‹|tts_bos|›"):::decision
+    samp -->|"普通 listen"| listen("DIRECT_RESPONSE<br/>发 response.listen / 排下 unit"):::neutral
+    samp -->|"说话片段 / turn_eos"| tts("llm2tts 隐状态切片<br/>去除起手决策 token"):::control
+    tts --> talker("Stage 1 Talker 驻留复用<br/>CUDA K25 (24 spec) / NPU K16<br/>确认 codec 账本防滚动错位"):::execution
+    talker -->|"SHM 25帧 + 3帧左上下文<br/>不足5帧暂留至下unit"| wav("Stage 2 Code2Wav<br/>CFM/HiFT CUDA Graph<br/>输出 24 kHz 波形与转写"):::execution

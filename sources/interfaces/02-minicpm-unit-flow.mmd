@@ -1,0 +1,34 @@
+%% title: MiniCPM-o 4.5 原生 Unit 流转与 Commit 处理确认
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/model_executor/models/minicpmo_4_5/duplex/input.py#L319-L475, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L836-L1024, vllm_omni/engine/duplex/session/helpers.py#L236-L255, vllm_omni/engine/duplex/session/runner.py#L1158-L1195, vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py#L445-L482, vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py#L1364-L1576
+sequenceDiagram
+    participant C as 客户端
+    participant R as SessionRunner
+    participant P as MiniCPM Plugin
+    participant S0 as Stage 0 (Thinker)
+    participant S1 as Stage 1 (Talker K25)
+    participant S2 as Stage 2 (Code2Wav)
+
+    rect rgb(241, 247, 237)
+        C->>R: input_audio_buffer.append (16kHz PCM + 可选 video_frames)
+        R->>P: 凑满 16,000 采样 -> 预留 13 槽位占位
+        R->>S0: submit_update (复用驻留请求与 KV)
+    end
+
+    rect rgb(236, 246, 245)
+        C->>R: input_audio_buffer.commit
+        R-->>C: input_audio_buffer.committed (item_id, epoch, processing_required=true)
+        R->>S0: 提交尾部 flush unit (final=true)
+        S0-->>R: Stage 0 两阶段采样段末完成
+        R-->>C: duplex.input.processed (item_id, epoch, model_listen, response_id?)
+    end
+
+    alt 普通 listen 或 Thinker-only
+        P-->>R: decide_output -> DIRECT_RESPONSE
+        R-->>C: response.listen / response.output_text.delta -> response.done
+    else 说话片段 (或 speech_yield 带前段说话)
+        S0->>S1: llm2tts 对齐隐状态切片 (K25 多帧生成 codec)
+        S1->>S2: SharedMemoryConnector (25 帧 + 3 帧左上下文)
+        S2-->>R: 24 kHz 波形与转写增量
+        R-->>C: response.output_audio.delta + transcript.delta -> response.done
+    end

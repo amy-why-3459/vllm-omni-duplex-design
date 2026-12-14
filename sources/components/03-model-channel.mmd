@@ -1,0 +1,16 @@
+%% title: ModelChannel & DataPlane · 阶段桥接与静音续推
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/session/model_channel.py#L219-L410, vllm_omni/engine/duplex/session/model_channel.py#L781-L1020, vllm_omni/engine/duplex/session/model_channel.py#L1350-L1710, vllm_omni/engine/duplex/session/model_channel.py#L2473-L2585, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L963-L1024, vllm_omni/model_executor/models/minicpmo_4_5/duplex/data_plane.py#L725-L776
+flowchart TB
+    plan("Plugin.plan_append<br/>占位预算 + 媒体负载 + DuplexInputCapacity"):::knowledge --> submit("DuplexStagePort.submit<br/>附带 DuplexFence(session, epoch, turn)"):::control
+    submit --> out("on_stage_output_item<br/>校验 Fence · 丢弃过期 epoch 输出"):::execution
+
+    out --> route{"Plugin.decide_output"}:::decision
+    route -->|"DIRECT_RESPONSE<br/>普通 listen / Thinker-only / 驻留控制确认"| direct("直返会话 · 更新 model_turn_id / 发射事件"):::knowledge
+    route -->|"转发下游"| down("Stage 1 Talker → Stage 2 Code2Wav<br/>异步分块流式合成"):::execution
+
+    direct & down --> proj("DataPlane.project<br/>投影 audio.delta / transcript / text / done"):::execution
+    proj --> cont{"maybe_continue_response<br/>默认时钟且回复未结束？"}:::decision
+    cont -->|"真实输入在途"| wait_real("优先真实输入"):::neutral
+    cont -->|"缺输入且未达续推上限"| sil("注入 16,000 静音采样推进<br/>末次可强制 listen"):::analysis
+    cont -->|"input 时钟或关闭补静音"| stop_cont("等待客户端下一输入"):::neutral

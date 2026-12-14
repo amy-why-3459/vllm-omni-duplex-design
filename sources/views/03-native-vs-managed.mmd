@@ -1,0 +1,23 @@
+%% title: 双范式对比 · 原生驻留全双工 vs 托管轮次双工
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/model_executor/models/minicpmo_4_5/duplex/capabilities.py#L14-L60, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L755-L1024, vllm_omni/model_executor/models/qwen3_omni/duplex/plugin.py#L383-L545, vllm_omni/model_executor/models/qwen3_omni/duplex/history_policy.py#L647-L784, vllm_omni/engine/duplex/session/runner.py#L1811-L1887, vllm_omni/engine/duplex/session/runner.py#L3089-L3126
+flowchart TB
+    subgraph Native["范式 A · 原生全双工 (MiniCPM-o 4.5 / PersonaPlex / Haru / Nemotron)"]
+        direction LR
+        n_in("连续音频/视频流<br/>固定周期 40ms–1000ms"):::neutral --> n_s0("驻留 Stage 0 请求<br/>增量 Prefill + 滑动 KV 窗"):::control
+        n_s0 --> n_dec{"模型原生决策<br/>‹|listen|› / ‹|speak|› / 锁步帧"}:::decision
+        n_dec -->|"听"| n_l("直接回传 response.listen<br/>跳过下游 TTS"):::knowledge
+        n_dec -->|"说 / 续说"| n_sp("流式送 Talker → Code2Wav"):::execution
+        n_sp -.->|"打断 (MiniCPM)"| n_int("驻留打断：插 force_listen 控制 unit<br/>保留同请求 / epoch / KV"):::analysis
+    end
+
+    subgraph Managed["范式 B · 托管全双工 (Qwen3-Omni / Aura / JoyAI)"]
+        direction LR
+        m_in("连续音频流<br/>仅缓冲，不立即推理"):::neutral --> m_vad("Silero VAD / SmartTurn v3.2<br/>或客户端显式 commit"):::decision
+        m_vad --> m_hist("重渲染权威历史 + 保留媒体<br/>full_history / recent / bounded / incremental"):::knowledge
+        m_hist --> m_req("每轮新建短生命周期请求<br/>Thinker → Talker → Code2Wav"):::execution
+        m_req -.->|"语音重叠 Barge-In"| m_int("取消请求 + 推进 epoch<br/>item.truncate + ASR/TokenRate 回放校准"):::analysis
+    end
+
+    style Native fill:#f1f7f6,stroke:#aac8c5
+    style Managed fill:#f3f7fb,stroke:#a3bdd0

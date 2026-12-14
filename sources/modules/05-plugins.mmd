@@ -1,0 +1,20 @@
+%% title: Model Plugins · SPI 与 10 族全双工适配器
+%% revision: 7b750f2e1a152a780f96cd788508a14fd1b29965
+%% source: vllm_omni/engine/duplex/plugin.py#L538-L1370, vllm_omni/engine/duplex/config.py#L115-L296, vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py#L755-L1050, vllm_omni/model_executor/models/qwen3_omni/duplex/plugin.py#L383-L545, vllm_omni/model_executor/models/personaplex/duplex/plugin.py#L89-L160, vllm_omni/model_executor/models/nemotron_voicechat/duplex/plugin.py#L243-L345, vllm_omni/model_executor/models/aura_omni/duplex/plugin.py#L167-L265, vllm_omni/model_executor/models/magenta_realtime_3/duplex/plugin.py#L93-L160
+flowchart TB
+    spi("DuplexModelPlugin SPI<br/>7 必选抽象方法 + 50+ 可选 Hook<br/>47 项 DuplexCapabilities 声明"):::control
+
+    spi --> fam1("原生单元时钟族<br/>1s unit · 驻留 Stage 0 · 滑动 KV"):::execution
+    spi --> fam2("原生帧锁步族<br/>40–134ms 帧 · 单/多阶段无停顿"):::execution
+    spi --> fam3("托管轮次族<br/>VAD / SmartTurn · 每轮重编码历史"):::knowledge
+    spi --> fam4("主动视觉交互族<br/>多阶段 ASR/Judge · 并发轮次释放"):::decision
+
+    fam1 --> m1("MiniCPM-o 4.5<br/>驻留打断 · ActionCapture · Live"):::neutral
+    fam1 --> m9("Realtime-Venus / Sage-Interaction<br/>继承 MiniCPM · delegate 工具委派"):::neutral
+
+    fam2 --> m3("PersonaPlex<br/>24kHz/80ms · Mimi · Live"):::neutral
+    fam2 --> m4("Nemotron VoiceChat<br/>16kHz/80ms · Mamba+EAR-TTS · 工具"):::neutral
+    fam2 --> m7("Haru / Magenta RealTime 3<br/>单阶段 134ms MeanFlow / 48kHz 立体声 40ms"):::neutral
+
+    fam3 --> m2("Qwen3-Omni<br/>4 种历史策略 · 工具拼接 · 回放校准"):::neutral
+    fam4 --> m5("Aura Omni v1/v2 (+Judge) · JoyAI-VL<br/>静默/回复门控 · 句级流式 TTS"):::neutral
